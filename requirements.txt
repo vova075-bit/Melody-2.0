@@ -2,3 +2,4 @@ pygame
 pillow
 mutagen
 miniaudio
+cffi
