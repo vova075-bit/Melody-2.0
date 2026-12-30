@@ -1,4 +1,3 @@
-
 import tkinter as tk
 from tkinter import filedialog, messagebox
 from pathlib import Path
@@ -6,6 +5,7 @@ import pygame
 import json
 import miniaudio
 import math
+import multiprocessing
 
 BG = "#121212"
 PANEL = "#181818"
@@ -15,6 +15,19 @@ MUTED = "#aaaaaa"
 
 SAVE_DIR = Path.home() / "Melody2"
 SAVE_FILE = SAVE_DIR / "playlist.json"
+
+
+def run_soundcloud_window():
+    import webview
+
+    webview.create_window(
+        "SoundCloud — Melody 2.0",
+        "https://soundcloud.com",
+        width=1100,
+        height=750,
+        min_size=(800, 550)
+    )
+    webview.start(gui="edgechromium")
 
 
 class Melody:
@@ -34,6 +47,8 @@ class Melody:
         self.volume_value = 75
         self.wave_data = []
         self.wave_time = 0
+        self.track_finished_handled = False
+        self.soundcloud_process = None
 
         self.create_interface()
         self.load_settings()
@@ -59,6 +74,15 @@ class Melody:
             bd=0, padx=18, pady=10,
             cursor="hand2"
         ).pack(side="right")
+
+        tk.Button(
+            header, text="♫ SoundCloud",
+            command=self.open_soundcloud,
+            bg="#292929", fg=FG,
+            font=("Segoe UI", 11, "bold"),
+            bd=0, padx=18, pady=10,
+            cursor="hand2"
+        ).pack(side="right", padx=(0, 10))
 
         main = tk.Frame(self.root, bg=BG)
         main.pack(fill="both", expand=True, padx=25, pady=10)
@@ -288,6 +312,11 @@ class Melody:
                 self.playing = False
                 self.play_button.config(text="▶")
 
+                if not self.track_finished_handled:
+                    self.track_finished_handled = True
+                    if self.tracks:
+                        self.root.after(150, self.next)
+
         else:
             self.wave_canvas.create_line(
                 0, center, width, center,
@@ -419,6 +448,7 @@ class Melody:
                 pygame.mixer.music.load(path)
                 pygame.mixer.music.play()
 
+                self.track_finished_handled = False
                 self.paused = False
                 self.playing = True
                 self.play_button.config(text="❚❚")
@@ -486,6 +516,24 @@ class Melody:
 
         self.save_settings()
 
+    def open_soundcloud(self):
+        if self.soundcloud_process is not None:
+            if self.soundcloud_process.is_alive():
+                self.soundcloud_process.join(timeout=0)
+                return
+
+        try:
+            self.soundcloud_process = multiprocessing.Process(
+                target=run_soundcloud_window,
+                name="MelodySoundCloud"
+            )
+            self.soundcloud_process.start()
+        except Exception as error:
+            messagebox.showerror(
+                "SoundCloud",
+                "Не удалось открыть SoundCloud.\n" + str(error)
+            )
+
     def change_volume(self, value):
         self.volume_value = int(float(value))
         pygame.mixer.music.set_volume(
@@ -495,12 +543,18 @@ class Melody:
 
     def close_app(self):
         self.save_settings()
+
+        if self.soundcloud_process is not None and self.soundcloud_process.is_alive():
+            self.soundcloud_process.terminate()
+            self.soundcloud_process.join(timeout=2)
+
         pygame.mixer.music.stop()
         pygame.mixer.quit()
         self.root.destroy()
 
 
 if __name__ == "__main__":
+    multiprocessing.freeze_support()
     root = tk.Tk()
     app = Melody(root)
     root.mainloop()
