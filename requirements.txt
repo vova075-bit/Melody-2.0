@@ -1,3 +1,4 @@
 pygame
 pillow
 mutagen
+miniaudio
