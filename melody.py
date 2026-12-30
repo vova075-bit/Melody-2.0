@@ -2,9 +2,9 @@
 import tkinter as tk
 from tkinter import filedialog, messagebox
 from pathlib import Path
-from PIL import Image, ImageDraw, ImageTk
 import pygame
 import json
+import miniaudio
 import math
 
 BG = "#121212"
@@ -13,7 +13,6 @@ GREEN = "#1ed760"
 FG = "#ffffff"
 MUTED = "#aaaaaa"
 
-# Файл сохранения плейлиста
 SAVE_DIR = Path.home() / "Melody2"
 SAVE_FILE = SAVE_DIR / "playlist.json"
 
@@ -33,15 +32,14 @@ class Melody:
         self.paused = False
         self.playing = False
         self.volume_value = 75
-        self.angle = 0
-        self.disk_image = None
-        self.disk_photo = None
+        self.wave_data = []
+        self.wave_time = 0
 
         self.create_interface()
         self.load_settings()
 
         self.root.protocol("WM_DELETE_WINDOW", self.close_app)
-        self.animate_disk()
+        self.update_wave()
 
     def create_interface(self):
         header = tk.Frame(self.root, bg=BG)
@@ -96,7 +94,6 @@ class Melody:
             left, text="✖ Удалить выбранный трек",
             command=self.remove_track,
             bg="#292929", fg=FG,
-            activebackground="#444444",
             font=("Segoe UI", 10),
             bd=0, pady=10,
             cursor="hand2"
@@ -105,13 +102,19 @@ class Melody:
         right = tk.Frame(main, bg=BG)
         right.pack(side="left", fill="both", expand=True)
 
-        self.disk_canvas = tk.Canvas(
-            right, width=340, height=340,
+        tk.Label(
+            right, text="NOW PLAYING",
+            bg=BG, fg=GREEN,
+            font=("Segoe UI", 11, "bold")
+        ).pack(pady=(65, 12))
+
+        self.wave_canvas = tk.Canvas(
+            right, width=600, height=240,
             bg=BG, highlightthickness=0
         )
-        self.disk_canvas.pack(pady=(20, 10))
-
-        self.create_disk()
+        self.wave_canvas.pack(
+            fill="x", padx=10, pady=10
+        )
 
         self.song = tk.Label(
             right, text="Добавь свою музыку",
@@ -128,7 +131,7 @@ class Melody:
         self.artist.pack()
 
         controls = tk.Frame(right, bg=BG)
-        controls.pack(pady=25)
+        controls.pack(pady=30)
 
         tk.Button(
             controls, text="◀",
@@ -178,63 +181,127 @@ class Melody:
         self.volume.set(75)
         self.volume.pack(side="left", pady=5)
 
-    def create_disk(self):
-        size = 340
-        image = Image.new("RGB", (size, size), BG)
-        draw = ImageDraw.Draw(image)
+    def prepare_wave(self, path):
+        self.wave_data = []
 
-        center = size // 2
-
-        # Внешний круг пластинки
-        draw.ellipse(
-            (10, 10, size - 10, size - 10),
-            fill="#090909", outline="#333333", width=2
-        )
-
-        # Дорожки виниловой пластинки
-        for radius in range(75, 158, 5):
-            draw.ellipse(
-                (
-                    center - radius, center - radius,
-                    center + radius, center + radius
-                ),
-                outline="#292929", width=1
+        try:
+            audio = miniaudio.decode_file(
+                path,
+                output_format=miniaudio.SampleFormat.SIGNED16
             )
 
-        # Центральная наклейка
-        draw.ellipse(
-            (center - 58, center - 58,
-             center + 58, center + 58),
-            fill=GREEN
+            samples = audio.samples
+            channels = audio.nchannels
+            sample_rate = audio.sample_rate
+
+            samples_per_point = max(
+                channels, int(sample_rate * channels * 0.02)
+            )
+            samples_per_point -= samples_per_point % channels
+
+            for start in range(
+                0, len(samples), samples_per_point
+            ):
+                chunk = samples[start:start + samples_per_point]
+
+                if not chunk:
+                    continue
+
+                amplitude = sum(
+                    abs(float(value)) for value in chunk
+                ) / len(chunk) / 32768.0
+
+                self.wave_data.append(
+                    min(1.0, amplitude * 3.5)
+                )
+
+        except Exception as error:
+            print("Ошибка анализа музыки:", error)
+            self.wave_data = []
+
+    def update_wave(self):
+        self.wave_canvas.delete("all")
+
+        width = max(
+            self.wave_canvas.winfo_width(), 300
         )
+        height = 220
+        center = height // 2
 
-        draw.ellipse(
-            (center - 9, center - 9,
-             center + 9, center + 9),
-            fill="#111111"
-        )
+        self.wave_canvas.config(height=height)
 
-        self.disk_image = image
-
-    def animate_disk(self):
         if self.playing and not self.paused:
+            position = pygame.mixer.music.get_pos()
+
+            if position >= 0 and self.wave_data:
+                current = int(position / 20)
+                self.wave_time += 0.04
+
+                points = []
+                count = 100
+
+                for i in range(count):
+                    x = i * width / (count - 1)
+
+                    data_index = (
+                        current + i - count // 2
+                    )
+
+                    if 0 <= data_index < len(self.wave_data):
+                        amplitude = self.wave_data[data_index]
+                    else:
+                        amplitude = 0.015
+
+                    envelope = math.sin(
+                        math.pi * i / (count - 1)
+                    )
+
+                    y = center + (
+                        math.sin(i * 0.19 + self.wave_time)
+                        * amplitude * envelope * 90
+                    )
+
+                    points.extend([x, y])
+
+                if len(points) >= 4:
+                    self.wave_canvas.create_line(
+                        *points,
+                        fill=GREEN,
+                        width=3,
+                        smooth=True
+                    )
+
+                self.wave_canvas.create_line(
+                    0, center, width, center,
+                    fill="#333333", width=1
+                )
+
+            elif not self.wave_data:
+                self.wave_canvas.create_text(
+                    width / 2, center,
+                    text="Не удалось проанализировать аудио",
+                    fill=MUTED,
+                    font=("Segoe UI", 10)
+                )
+
             if not pygame.mixer.music.get_busy():
                 self.playing = False
                 self.play_button.config(text="▶")
-            else:
-                self.angle = (self.angle + 4) % 360
 
-        rotated = self.disk_image.rotate(
-            self.angle, resample=Image.Resampling.BICUBIC
-        )
+        else:
+            self.wave_canvas.create_line(
+                0, center, width, center,
+                fill="#333333", width=1
+            )
 
-        self.disk_photo = ImageTk.PhotoImage(rotated)
-        self.disk_canvas.delete("all")
-        self.disk_canvas.create_image(
-            170, 170, image=self.disk_photo
-        )
+            self.wave_canvas.create_text(
+                width / 2, center - 25,
+                text="♫",
+                fill=GREEN,
+                font=("Segoe UI", 32)
+            )
 
-        self.root.after(50, self.animate_disk)
+        self.root.after(40, self.update_wave)
 
     def save_settings(self):
         try:
@@ -246,13 +313,14 @@ class Melody:
             }
 
             SAVE_FILE.write_text(
-                json.dumps(data, ensure_ascii=False, indent=2),
+                json.dumps(
+                    data, ensure_ascii=False, indent=2
+                ),
                 encoding="utf-8"
             )
+
         except Exception as error:
-            messagebox.showerror(
-                "Ошибка сохранения", str(error)
-            )
+            print("Ошибка сохранения:", error)
 
     def load_settings(self):
         try:
@@ -283,7 +351,7 @@ class Melody:
                     self.show_track()
 
         except Exception as error:
-            print("Ошибка загрузки сохранения:", error)
+            print("Ошибка загрузки:", error)
 
     def add_music(self):
         files = filedialog.askopenfilenames(
@@ -344,9 +412,11 @@ class Melody:
     def play_current(self):
         if 0 <= self.index < len(self.tracks):
             try:
-                pygame.mixer.music.load(
-                    self.tracks[self.index]
-                )
+                path = self.tracks[self.index]
+
+                self.prepare_wave(path)
+
+                pygame.mixer.music.load(path)
                 pygame.mixer.music.play()
 
                 self.paused = False
@@ -379,20 +449,18 @@ class Melody:
 
         if not selection:
             messagebox.showinfo(
-                "Melody", "Сначала выбери песню в списке"
+                "Melody", "Сначала выбери песню"
             )
             return
 
         remove_index = selection[0]
         name = Path(self.tracks[remove_index]).stem
 
-        answer = messagebox.askyesno(
+        if not messagebox.askyesno(
             "Удаление трека",
             f"Убрать «{name}» из списка?\n"
             "Файл на компьютере останется."
-        )
-
-        if not answer:
+        ):
             return
 
         if remove_index == self.index:
@@ -400,10 +468,9 @@ class Melody:
             self.playing = False
             self.paused = False
             self.play_button.config(text="▶")
-
+            self.wave_data = []
             self.song.config(text="Добавь свою музыку")
             self.artist.config(text="Melody 2.0")
-
             self.index = -1
 
         elif remove_index < self.index:
