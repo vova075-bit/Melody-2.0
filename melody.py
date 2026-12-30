@@ -180,6 +180,7 @@ class Melody:
             self.index = selection[0]
             self.play_current()
 
+    
     def show_track(self):
         if not (0 <= self.index < len(self.tracks)):
             return
@@ -192,30 +193,27 @@ class Melody:
         self.cover_image = None
 
         try:
-            audio = MutagenFile(path)
+            from mutagen.id3 import ID3, APIC
+
+            tags = ID3(path)
             artwork = None
 
-            if audio:
-                tags = audio.tags
-
-                if tags:
-                    for tag in tags.values():
-                        if hasattr(tag, "data") and isinstance(tag.data, bytes):
-                            artwork = tag.data
-                            break
-
-                if not artwork and hasattr(audio, "pictures"):
-                    pictures = audio.pictures
-                    if pictures:
-                        artwork = pictures[0].data
+            for tag in tags.getall("APIC"):
+                if tag.data:
+                    artwork = tag.data
+                    break
 
             if artwork:
                 image = Image.open(io.BytesIO(artwork))
-                image.thumbnail((330, 330))
+                image = image.convert("RGB")
+                image.thumbnail((330, 330), Image.Resampling.LANCZOS)
+
                 self.cover_image = ImageTk.PhotoImage(image)
                 self.cover.config(image=self.cover_image, text="")
-        except Exception:
-            pass
+
+        except Exception as error:
+            print("Не удалось загрузить обложку:", error)
+
 
     def play_pause(self):
         if not self.tracks:
