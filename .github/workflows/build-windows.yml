@@ -1,4 +1,3 @@
-
 name: Build Melody Windows
 
 on:
@@ -27,7 +26,7 @@ jobs:
 
       - name: Build Melody
         run: |
-          pyinstaller --onefile --windowed --name Melody melody.py
+          pyinstaller --onefile --windowed --name Melody --collect-all miniaudio --collect-all cffi --hidden-import=_cffi_backend melody.py
 
       - name: Save EXE
         uses: actions/upload-artifact@v4
