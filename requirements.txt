@@ -3,3 +3,4 @@ pillow
 mutagen
 miniaudio
 cffi
+pywebview
